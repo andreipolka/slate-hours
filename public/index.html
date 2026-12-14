@@ -1,0 +1,108 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Slate Hours</title>
+<style>
+:root{--bg:#e9edf0;--card:#fff;--ink:#18242d;--line:#b9c5cd;--mark:#ffc629;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#111a21;--card:#1b2831;--ink:#e8eef2;--line:#41525e;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+header{border-bottom:14px solid;border-image:repeating-linear-gradient(115deg,var(--ink) 0 24px,var(--mark) 24px 48px) 14;padding:12px 16px}
+h1{margin:0;font-stretch:condensed;font-size:2rem}main{max-width:760px;margin:auto;padding:16px}
+section,details{background:var(--card);padding:16px;margin-bottom:16px;border-radius:6px}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+label{display:block;font-size:.85rem}input,select,button{width:100%;font:inherit;padding:8px;border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(--ink)}
+button{cursor:pointer;width:auto}.p{background:var(--mark);color:#18242d;border:0;font-weight:700;margin-top:12px}
+.s{overflow-x:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left}
+#msg{font-weight:700}textarea{width:100%;font:inherit;background:var(--card);color:var(--ink)}.ck input{width:auto}#tiles div{background:var(--card);padding:10px;border-radius:6px;border-bottom:4px solid var(--mark)}#tiles b{display:block;font-size:1.25rem}[hidden]{display:none!important}
+@media print{header,form,details,#tiles,.no{display:none!important}body{background:#fff;color:#000}section{background:none;padding:0}}
+</style>
+<header><h1>Slate Hours</h1></header>
+<main><p id="msg" role="status"></p><label class="no">Project<select id="pick"></select></label><details><summary>Stats</summary><div id="stats" class="s"></div></details><details><summary>Clients and saved equipment</summary><form id="cf"><label>Client<select id="cpick"></select></label><label>Name<input name="name" required></label><label>Details (address, tax number)<textarea name="details" rows="3"></textarea></label><button class="p">Save client</button></form><form id="gf"><label>Saved equipment, one per line as name = EUR per day<textarea name="gear" rows="5"></textarea></label><button class="p">Save equipment</button></form></details><details id="jd"><summary>Project rates and gear</summary><form id="jf"><div class="g"><label>Project name<input name="name" type="text" required></label><label>Client<select name="cid"></select></label><label>Invoice number<input name="num" type="text" ></label><label>RON per 1 EUR<input name="fx" type="number" min="0.0001" step="any" required></label><label>Day rate (EUR)<input name="day" type="number" min="0" step="any" required></label><label>Hours in a day<input name="base" type="number" min="1" step="any" value="12" required></label><label>Overtime multiplier<input name="mult" type="number" value="1.5" min="0" step="any" required></label></div><label>Gear, one per line as name = EUR per day<textarea name="gear" rows="4" placeholder="Camera package = 100"></textarea></label><button class="p">Save project</button></form></details><details><summary>Your details</summary><form id="sf"><div class="g"><label>Your name<input name="name" type="text" ></label><label>Business or tax number<input name="biz" type="text" ></label></div><button class="p">Save details</button></form></details><details><summary>Backup</summary><p>Import replaces all current projects, days and invoice details.</p><p><button id="exp">Export backup</button></p><label>Import backup<input type="file" id="imp" accept=".json"></label></details><details id="hist"><summary>Change history</summary><div id="vers"></div></details><details id="users" hidden><summary>Logins</summary><form id="uf"><div class="g"><label>Username (lowercase)<input name="name" required></label><label>Password (8 or more)<input name="pass" type="password" minlength="8" autocomplete="new-password" required></label></div><button class="p">Add or reset login</button></form></details><div id="work" hidden><form id="df"><section><h2>Day</h2><div class="g"><label>Day name<input name="label" type="text" placeholder="Shoot Day 01" required></label><label>Date<input name="date" type="date" required></label><label>Call<input name="call" type="time" required></label><label>Wrap<input name="wrap" type="time" required></label><label>Unpaid break (min)<input name="brk" type="number" value="0" min="0"></label><label>Day rate %<input name="pct" type="number" value="100" min="0"></label></div><div id="gear"></div><button class="p">Save day</button></section></form><div class="g no" id="tiles"></div><p class="no"><button id="csv">Download CSV</button> <button id="ts">Print timesheet</button> <label>Client on annex<select id="bill"></select></label><button id="inv">Print annex</button></p><section><div id="head"></div><div id="list"></div><div id="foot"></div></section></div></main>
+<script>
+const $=s=>document.querySelector(s),J=$('#jf'),D=$('#df'),S=$('#sf');
+let data={settings:{},jobs:[],days:[],clients:[],gear:[]},ready=false,jid='',eid=null;
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
+const fmt=(n,c)=>n.toLocaleString('ro-RO',{minimumFractionDigits:2,maximumFractionDigits:2})+(c?' '+c:'');
+const r2=n=>Math.round((n+Number.EPSILON)*100)/100,uid=()=>Date.now().toString(36);
+const mins=t=>+t.slice(0,2)*60+ +t.slice(3);
+const job=()=>data.jobs.find(j=>j.id===jid);
+const gearList=t=>String(t).split('\n').map(l=>l.split('=')).filter(p=>p[0].trim()&&p.length>1).map(p=>({n:p[0].trim(),r:+p[1].trim().replace(',','.')||0}));
+const gearOf=(d,j)=>d.locked?d.gear:d.gear.map(g=>j.gear.find(x=>x.n===g.n)||g);
+function calc(d,j){let m=mins(d.wrap)-mins(d.call);if(m<=0)m+=1440;
+  const k=d.locked||j;const h=Math.max(0,m-d.brk)/60,ot=Math.max(0,h-k.base);
+  const lab=d.day*d.pct/100+ot*d.day/k.base*k.mult,gear=gearOf(d,j).reduce((a,g)=>a+g.r,0);
+  const L=r2(lab*k.fx),G=r2(gear*k.fx);return{h,ot,eur:r2(lab+gear),L,G,T:r2(L+G)}}
+const days=()=>data.days.filter(d=>d.job===jid).sort((a,b)=>(a.date+a.call).localeCompare(b.date+b.call));
+const monday=s=>{const d=new Date(s+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);return d.toISOString().slice(0,10)};
+function dayForm(d){const j=job();eid=d?.id||null;D.reset();
+  if(d)for(const k of['date','label','call','wrap','brk','pct'])D.elements[k].value=d[k];
+  const have=d?gearOf(d,j):j.gear,all=[...have,...j.gear.filter(g=>!have.some(x=>x.n===g.n))];
+  D.g=all;$('#gear').innerHTML=all.map((g,i)=>`<label class="ck"><input type="checkbox" value="${i}" ${have.includes(g)?'checked':''}> ${esc(g.n)} (${fmt(g.r,'EUR')})</label>`).join('')}
+function render(inv){stats();const j=job(),list=j?days():[];
+  $('#pick').innerHTML='<option value="">New project</option>'+data.jobs.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('');$('#pick').value=jid;
+  $('#work').hidden=!j;
+  if(!j)return;
+  const rows=list.map(d=>({d,c:calc(d,j)})),sum=k=>r2(rows.reduce((a,x)=>a+x.c[k],0)),tax=r2(sum('T')*data.settings.tax/100);
+  $('#tiles').innerHTML=[['Labour','L'],['Equipment','G'],['Total','T']].map(([n,k])=>`<div>${n}<b>${fmt(sum(k),'RON')}</b></div>`).join('');
+  const weeks=[...new Set(list.map(d=>monday(d.date)))],s=data.settings;
+  $('#head').innerHTML=`<h2>${inv?'Annex to invoice '+esc(j.num):'Timesheet'}: ${esc(j.name)}</h2><p>${esc(s.name)} ${esc(s.biz)}${inv?'<br>Client: '+client():''}</p>`;
+  $('#list').innerHTML=weeks.map((w,i)=>{const wr=rows.filter(x=>monday(x.d.date)===w);
+    return`<h3>Week ${i+1}, ${+wr.reduce((a,x)=>a+x.c.h,0).toFixed(2)} hrs <button class="no" data-l="${w}">${wr.every(x=>x.d.locked)?'Unlock week':'Lock week'}</button></h3><div class="s"><table><tr><th>Day<th>Call to wrap<th>Hrs<th>OT<th>Labour<th>Gear<th>RON<th class="no"></tr>`+wr.map(({d,c})=>`<tr><td><b>${esc(d.label)}</b><br>${esc(d.date)}<div class="no">${files.filter(f=>f.day===d.id).map(f=>`<a href="/api/files/${f.id}">${esc(f.name)}</a> <button data-x="${f.id}" aria-label="Remove file">×</button>`).join('<br>')}</div><td>${esc(d.call)} to ${esc(d.wrap)}<td>${+c.h.toFixed(2)}<td>${+c.ot.toFixed(2)}<td>${fmt(c.L)}<td>${fmt(c.G)}<br><small>${esc(gearOf(d,j).map(g=>g.n).join(', '))}</small><td>${fmt(c.T)}<td class="no">${d.locked?'Locked':`<button data-e="${d.id}">Edit</button> <button data-a="${d.id}">Attach</button> <button data-d="${d.id}">Delete</button>`}</tr>`).join('')+'</table></div>'}).join('')||'<p>No days yet. Add your first day above.</p>';
+  $('#foot').innerHTML=`<p>Exchange rate: 1 EUR = ${[...new Set(rows.map(x=>(x.d.locked||j).fx))].join(', ')||j.fx} RON. Value in EUR: ${fmt(sum('eur'),'EUR')}</p>`+(inv?`<p><b>Total ${fmt(sum('T'),'RON')}</b></p>`:'')}
+function fill(){const j=job();J.reset();if(j)for(const k of['name','num','fx','day','base','mult'])J.elements[k].value=j[k];
+  J.elements.gear.value=lines(j?j.gear:data.gear);lists();if(j)J.elements.cid.value=$('#bill').value=j.cid||'';$('#jd').open=!j;render();if(j)dayForm()}
+let ver=0,files=[];
+const WHY={409:'Changed on another device. Reload, then try again.',423:'That would change a locked day. Unlock its week first.'};
+const api=(url,method='GET',body,h={})=>fetch(url,{method,body,headers:{'X-App':'1',...h}});
+async function save(next){if(!ready)return false;
+  try{const r=await api('/api/data','PUT',JSON.stringify(next),{'X-Version':ver});if(!r.ok)throw r.status;ver=+r.headers.get('X-Version');data=next;$('#msg').textContent='Saved';return true}
+  catch(e){$('#msg').textContent=WHY[e]||'Not saved. Check the server and try again.';return false}}
+async function loadFiles(){files=await(await api('/api/files')).json();render()}
+async function fileOp(url,method,body){const r=await api(url,method,body);$('#msg').textContent=r.ok?'Saved':WHY[r.status]||'File not saved. The limit is 10 MB.';await loadFiles()}
+J.onsubmit=async e=>{e.preventDefault();const o=Object.fromEntries(new FormData(J));for(const k of['fx','day','base','mult'])o[k]=+o[k];o.gear=gearList(o.gear);o.id=jid||uid();
+  const days_=data.days.map(d=>d.job===o.id&&!d.locked&&job()&&d.day===job().day?{...d,day:o.day}:d);
+  if(await save({...data,days:days_,jobs:[...data.jobs.filter(x=>x.id!==o.id),o],gear:merge(data.gear,o.gear)})){jid=o.id;fill()}};
+D.onsubmit=async e=>{e.preventDefault();const o=Object.fromEntries(new FormData(D));o.brk=+o.brk;o.pct=+o.pct;o.job=jid;o.id=eid||uid();
+  o.day=job().day;o.gear=[...D.querySelectorAll('#gear :checked')].map(c=>D.g[c.value]);
+  if(await save({...data,days:[...data.days.filter(x=>x.id!==o.id),o]})){render();dayForm()}};
+S.onsubmit=async e=>{e.preventDefault();const o=Object.fromEntries(new FormData(S));if(await save({...data,settings:o}))render()};
+$('#pick').onchange=e=>{jid=e.target.value;fill()};
+$('#list').onclick=async e=>{const{e:ed,d,l,a,x}=e.target.dataset;
+  if(l){const mine=days().filter(y=>monday(y.date)===l),open=mine.every(y=>y.locked),j=job();
+    if(confirm(open?'Unlock this week?':'Lock this week at the current rates?')&&await save({...data,days:data.days.map(y=>{if(!mine.includes(y))return y;const{locked,...z}=y;return open?z:{...z,gear:gearOf(z,j),locked:locked||{fx:j.fx,base:j.base,mult:j.mult}}})})){render();dayForm()}}
+  if(a){const i=document.createElement('input');i.type='file';i.onchange=()=>i.files[0]&&fileOp(`/api/files?day=${a}&name=${encodeURIComponent(i.files[0].name)}`,'POST',i.files[0]).catch(()=>$('#msg').textContent='File not saved.');i.click()}
+  if(x&&confirm('Remove this file?'))await fileOp('/api/files/'+x,'DELETE');
+  if(ed){dayForm(data.days.find(x=>x.id===ed));D.scrollIntoView()}
+  if(d&&confirm('Delete this day?')&&await save({...data,days:data.days.filter(x=>x.id!==d)})){render();dayForm()}};
+$('#ts').onclick=()=>{render();print()};$('#inv').onclick=()=>{render(true);print()};
+$('#csv').onclick=()=>{const j=job(),q=v=>`"${String(v).replace(/^[=+\-@\t\r]/,"'$&").replace(/"/g,'""')}"`;
+  const rows=[['Day','Date','Call','Wrap','Hours','OT','Gear','Labour RON','Gear RON','Total RON','EUR to RON'],...days().map(d=>{const c=calc(d,j);return[d.label,d.date,d.call,d.wrap,c.h.toFixed(2),c.ot.toFixed(2),gearOf(d,j).map(g=>g.n).join('; '),c.L.toFixed(2),c.G.toFixed(2),c.T.toFixed(2),(d.locked||j).fx]})];
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n')],{type:'text/csv'}));a.download='timesheet.csv';a.click()};
+const str=v=>typeof v==='string',num=v=>Number.isFinite(v),id=v=>str(v)&&/^[a-z0-9]+$/i.test(v),time=v=>str(v)&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+const gearOk=a=>Array.isArray(a)&&a.every(g=>str(g?.n)&&num(g.r));
+const valid=b=>b?.settings&&num(b.settings.tax??0)&&Array.isArray(b.jobs)&&Array.isArray(b.days)&&gearOk(b.gear??[])&&(b.clients??[]).every(c=>id(c?.id)&&str(c.name)&&str(c.details))&&b.jobs.every(j=>!j.cid||id(j.cid))
+  &&b.jobs.every(j=>id(j?.id)&&str(j.name)&&[j.fx,j.day,j.base,j.mult].every(num)&&j.base>0&&gearOk(j.gear))
+  &&b.days.every(d=>id(d?.id)&&id(d.job)&&str(d.date)&&/^\d{4}-\d\d-\d\d$/.test(d.date)&&!isNaN(Date.parse(d.date))&&(!d.locked||[d.locked.fx,d.locked.base,d.locked.mult].every(num))&&time(d.call)&&time(d.wrap)&&[d.brk,d.pct,d.day].every(num)&&gearOk(d.gear));
+$('#exp').onclick=()=>{if(!ready)return;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.download=`slate-hours-${new Date().toISOString().slice(0,10)}.json`;a.click()};
+$('#imp').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;let b;
+  try{b=JSON.parse(await f.text())}catch{}
+  if(!valid(b)){$('#msg').textContent='Not imported. That file is not a valid Slate Hours backup.';return}
+  if(confirm(`Replace everything with ${b.jobs.length} projects and ${b.days.length} days?`)&&await save(b))location.reload()};
+$('#hist').ontoggle=async()=>{if(!$('#hist').open)return;const l=await(await api('/api/history')).json();
+  $('#vers').innerHTML=l.map(v=>`<p>Before the change on ${esc(new Date(v.at).toLocaleString())} <button data-v="${v.id}">Restore</button></p>`).join('')||'<p>No changes yet.</p>'};
+$('#vers').onclick=async e=>{const v=e.target.dataset.v;if(v&&confirm('Restore this version?')){const old=await(await api('/api/history/'+v)).json();if(await save({settings:{tax:0},jobs:[],days:[],clients:[],gear:[],...old}))location.reload()}};
+$('#uf').onsubmit=async e=>{e.preventDefault();const r=await api('/api/users','POST',JSON.stringify(Object.fromEntries(new FormData(e.target))));$('#msg').textContent=r.ok?'Login saved':'Login not saved. Check the name and password length.';if(r.ok)e.target.reset()};
+const lines=a=>a.map(g=>g.n+' = '+g.r).join('\n');
+const merge=(a,b)=>[...new Map([...a,...b].map(g=>[g.n,g])).values()];
+const client=()=>{const c=data.clients.find(x=>x.id===$('#bill').value);return c?esc(c.name)+'<br>'+esc(c.details).replace(/\n/g,'<br>'):''};
+function lists(){const o='<option value="">Choose a client</option>'+data.clients.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  J.elements.cid.innerHTML=$('#bill').innerHTML=o;$('#cpick').innerHTML=o.replace('Choose a client','New client');$('#gf').elements.gear.value=lines(data.gear)}
+$('#cpick').onchange=e=>{const c=data.clients.find(x=>x.id===e.target.value),f=$('#cf').elements;f.name.value=c?.name||'';f.details.value=c?.details||''};
+$('#cf').onsubmit=async e=>{e.preventDefault();const f=e.target,o={id:$('#cpick').value||uid(),name:f.elements.name.value,details:f.elements.details.value};
+  if(await save({...data,clients:[...data.clients.filter(c=>c.id!==o.id),o]})){f.reset();fill()}};
+$('#gf').onsubmit=async e=>{e.preventDefault();if(await save({...data,gear:gearList(e.target.elements.gear.value)}))fill()};
+function stats(){const table=(title,key)=>{const m={};for(const d of data.days){const j=data.jobs.find(x=>x.id===d.job);if(!j)continue;const c=calc(d,j),s=m[key(d,j)]??=[0,0,0,0,0];s[0]++;s[1]+=c.h;s[2]+=c.ot;s[3]+=c.G;s[4]+=c.T}
+    return`<table><tr><th>${title}<th>Days<th>Hours<th>OT<th>Gear RON<th>Total RON</tr>`+Object.keys(m).sort().map(k=>`<tr><td>${esc(k)}<td>${m[k][0]}<td>${+m[k][1].toFixed(2)}<td>${+m[k][2].toFixed(2)}<td>${fmt(m[k][3])}<td>${fmt(m[k][4])}</tr>`).join('')+'</table>'};
+  $('#stats').innerHTML=table('Year',d=>d.date.slice(0,4))+table('Month',d=>d.date.slice(0,7))+table('Client',(d,j)=>data.clients.find(c=>c.id===j.cid)?.name||'No client')}
+(async()=>{try{const r=await fetch('/api/data');if(!r.ok)throw 0;ver=+r.headers.get('X-Version');$('#users').hidden=r.headers.get('X-User')!=='admin';data={settings:{tax:0},jobs:[],days:[],clients:[],gear:[],...await r.json()};ready=true;
+  data.jobs.forEach((j,i)=>{if(j.client&&!j.cid){let c=data.clients.find(x=>x.name===j.client);if(!c)data.clients.push(c={id:uid()+i,name:j.client,details:''});j.cid=c.id}data.gear=merge(j.gear,data.gear)});
+  for(const k in data.settings)if(S.elements[k])S.elements[k].value=data.settings[k];jid=data.jobs.at(-1)?.id||'';fill();await loadFiles()}
+catch{$('#msg').textContent='Could not load your data. Reload before making changes.'}})();
+</script>

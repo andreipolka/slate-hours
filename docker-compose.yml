@@ -1,0 +1,10 @@
+services:
+  slate-hours:
+    build: .
+    ports: ["8080:3000"]
+    environment:
+      APP_PASSWORD: ${APP_PASSWORD:?set APP_PASSWORD in .env}
+    volumes: ["slate-data:/data"]
+    restart: unless-stopped
+volumes:
+  slate-data:
